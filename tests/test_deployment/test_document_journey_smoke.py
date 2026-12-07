@@ -282,6 +282,7 @@ def test_complete_http_journey_and_replay_are_bound_without_credential_forwardin
     for headers in api_headers:
         assert headers["authorization"] == f"Bearer {BEARER}"
         assert headers["x-scanalyze-contract-version"] == CONTRACT
+        assert headers["user-agent"] == "scanalyze-document-journey-smoke/1.0"
         assert "x-tenant-id" not in headers
     first_headers = {key.lower(): value for key, value in first["headers"].items()}
     replay_headers = {key.lower(): value for key, value in replay["headers"].items()}
@@ -294,7 +295,7 @@ def test_complete_http_journey_and_replay_are_bound_without_credential_forwardin
     upload_headers = {key.lower(): value for key, value in upload["headers"].items()}
     assert upload_headers["content-type"] == "application/pdf"
     assert not set(upload_headers) & {"authorization", "cookie", "x-scanalyze-contract-version",
-                                      "idempotency-key", "x-correlation-id", "x-tenant-id"}
+                                      "idempotency-key", "x-correlation-id", "x-tenant-id", "user-agent"}
     assert upload["body"] == subject.synthetic_pdf()
     assert all(0 < call["timeout"] <= 60 for call in transport.calls)
     assert events
