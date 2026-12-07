@@ -316,9 +316,13 @@ def run_smoke(
     requests = 0
     completed: list[str] = []
     key = str(uuid.uuid4())
-    api_headers = {"Authorization": "Bearer " + access_token,
-                   "X-Scanalyze-Contract-Version": CONTRACT,
-                   "Content-Type": "application/json", "Accept": "application/json"}
+    api_headers = {
+        "Authorization": "Bearer " + access_token,
+        "X-Scanalyze-Contract-Version": CONTRACT,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "scanalyze-document-journey-smoke/1.0",
+    }
 
     def emit(event: dict[str, Any]) -> None:
         try:
