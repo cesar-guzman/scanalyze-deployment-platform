@@ -27,20 +27,16 @@ pull request.
 
 ## Current exceptions
 
-| Advisory | Package | Granted | Expires | Why |
-| --- | --- | --- | --- | --- |
-| GHSA-fc5q-39xc-vjpf (high, ReDoS) | picomatch 4.0.5 | 2026-11-17 | 2026-12-17 | No fixed release exists. The advisory was widened on 2026-11-17 to every version up to 4.0.7, with no patched version. picomatch is reached only through build and lint tooling: vite, @vitejs/plugin-react, fdir, tinyglobby and the typescript-eslint packages. It is not in the SPA bundle, and `npm audit --omit=dev` reports nothing. |
-
-Before this change, the frontend audit on `main` reported 11 high-severity
-entries. All of them came from this one advisory: picomatch itself and 10
-packages that depend on it.
+There are no active exceptions. GitHub withdrew the previous picomatch
+[advisory GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf).
 
 ## Removing an exception
 
-When a fixed release ships, update the lockfile as in PR #133, run
-`npm run audit`, and delete the entry and its row here in the same change.
+When a fixed release ships, update the lockfile as in PR #133. When an
+advisory is withdrawn, verify the existing resolution against the audit.
+Run `npm run audit` and remove the stale entry from the JSON file and this page.
 
 ## Rollback
 
-Revert the change. `npm run audit` then runs `npm audit --audit-level=low`
-again and fails until picomatch ships a fix.
+Revert the affected dependency and exception changes together, then rerun
+`npm run audit` against the restored lockfile.
