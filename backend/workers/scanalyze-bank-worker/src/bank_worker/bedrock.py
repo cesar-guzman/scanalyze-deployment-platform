@@ -5,19 +5,19 @@ from .aws import bedrock_client
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "2.1.0"
+PROMPT_VERSION = "2.1.1"
 
 SYSTEM_PROMPT = """Actúas como un extractor determinista de datos financieros especializado en estados de cuenta bancarios de cualquier banco del mundo (México, Estados Unidos, Europa, etc).
 
 Reglas estrictas:
-1. Extrae únicamente información presente en el texto OCR. Si un dato no está, usa null.
+1. Extrae únicamente información presente en el texto OCR. Si un dato no está, usa null, excepto para fees, donde se omiten los campos ausentes.
 2. NO inventes transacciones, montos ni saldos.
 3. Devuelve SOLO JSON válido via la herramienta proporcionada. Sin markdown, sin comentarios.
 4. Usa formato numérico con punto decimal (ej: 15000.50, no 15,000.50).
 5. Fechas en formato ISO-8601 (YYYY-MM-DD). Si el formato original es DD/MM/YYYY o MMM-DD-YYYY, conviértelo.
 6. El campo direction debe ser 'credit' para depósitos/abonos y 'debit' para cargos/retiros.
 7. Categoriza cada transacción según su naturaleza: nómina, transferencia, spei, comisión, retiro_atm, compra_pos, pago_servicio, interés, dividendo, cheque, domiciliación, otro.
-8. Si detectas comisiones bancarias o IVA sobre comisiones, extráelos tanto como transacciones individuales (con category='comisión' o 'iva') como en el objeto fees agregado.
+8. Si detectas comisiones bancarias o IVA sobre comisiones, extráelos como transacciones individuales (con category='comisión' o 'iva'). En fees, incluye solo los totales explícitos.
 9. Detecta automáticamente el banco emisor (BBVA, Banorte, Santander, Banamex/Citibanamex, Scotiabank, HSBC, Banregio, BanCoppel, Bank of America, Chase, Wells Fargo, Citi, etc.).
 10. Detecta el país del banco (MX, US, GB, ES, etc.) usando ISO 3166-1 alpha-2.
 11. Detecta la moneda (MXN, USD, EUR, GBP, etc.) usando ISO 4217.
@@ -31,7 +31,7 @@ def get_user_prompt(document_id: str, model_id: str, ocr_text: str) -> str:
 Usa la herramienta `extract_bank_statement` para devolver los datos.
 
 Reglas de extracción:
-- Si no existe el campo, usa null.
+- Si no existe el campo, usa null salvo que se indique que debe omitirse.
 - amounts: número positivo con punto decimal; direction indica credit/debit.
 - currency: ISO 4217 (MXN/USD/EUR...) detectado del documento; si no se detecta, null.
 - periodStart/periodEnd: YYYY-MM-DD si se detectan; convierte de DD/MM/YYYY si es necesario.
@@ -40,7 +40,8 @@ Reglas de extracción:
 - summaryText: un resumen breve de 1 línea (banco, tipo cuenta, periodo, titular).
 - accountType: tipo de cuenta detectado (cheques, ahorro, crédito, inversión, nómina).
 - bankCountry: país del banco en ISO 3166-1 alpha-2 (MX, US, etc.).
-- fees: comisiones totales y IVA sobre comisiones del periodo, si aparecen.
+- fees: omite el campo si no hay comisiones ni IVA sobre comisiones impresos.
+  Si aparecen, usa un objeto con los importes numéricos impresos en totalFees o ivaOnFees y omite cada importe ausente.
 - interestEarned: intereses ganados en el periodo (si aparecen).
 - interestCharged: intereses cobrados en el periodo (si aparecen).
 - overallConfidence: Evalúa de 0 a 100 según qué tan legible es el texto OCR y qué tan completa es la información extraída. Si faltan campos clave (banco, titular, saldos) o el texto es muy corto/ilegible, baja la confianza.
@@ -121,6 +122,7 @@ def get_tool_config() -> Dict[str, Any]:
                                 },
                                 "fees": {
                                     "type": "object",
+                                    "description": "Omit this object when neither amount is printed. Include only observed amounts.",
                                     "properties": {
                                         "totalFees": {"type": "number"},
                                         "ivaOnFees": {"type": "number"}

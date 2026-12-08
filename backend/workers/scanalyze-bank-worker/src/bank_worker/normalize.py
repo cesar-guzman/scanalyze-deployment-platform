@@ -282,6 +282,13 @@ def parse_and_normalize(raw_json: str, document_id: str, prompt_version: str, mo
         )
         raise ValueError("Bedrock returned invalid JSON dictionary") from None
         
+    # Some model responses use an empty list or a placeholder for absent fees.
+    fees = data.get("fees")
+    if fees == [] or (
+        isinstance(fees, str) and fees.strip().casefold() in {"", "null", "n/a", "no aplica"}
+    ):
+        data["fees"] = None
+
     # Enforce static schema requirements
     data["schema_version"] = "1.0"
     data["prompt_version"] = prompt_version

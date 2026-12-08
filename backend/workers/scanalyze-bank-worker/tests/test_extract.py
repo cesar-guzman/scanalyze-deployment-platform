@@ -146,3 +146,23 @@ def test_redelivery_recovers_existing_artifact_without_reextracting(structured_e
     assert structured_extract.finalize.call_args.kwargs["checkpoint_id"] == CHECKPOINT_ID
     assert structured_extract.finalize.call_args.kwargs["content_sha256"] == digest
     structured_extract.send.assert_called_once()
+
+
+def test_later_chunk_keeps_fees_after_an_earlier_chunk_without_fees(structured_extract):
+    structured_extract.authorize.return_value = _authorized_record(
+        "OCR_COMPLETED", include_structured=False
+    )
+    later_fees = {"totalFees": 12.5, "ivaOnFees": 0}
+    chunks = [
+        {"model": {}, "transactions": [], "fees": None},
+        {"model": {}, "transactions": [], "fees": later_fees},
+    ]
+    with (
+        patch.object(extract, "chunk_text", return_value=["first", "second"]),
+        patch.object(extract, "parse_and_normalize", side_effect=chunks),
+        patch.object(extract, "is_already_extracted", return_value=False),
+        patch.object(extract, "save_structured_artifact", return_value=(True, "a" * 64)) as save,
+    ):
+        assert process_bank_extract_message(json.dumps(_message()), "r", "q") is True
+
+    assert save.call_args.args[2]["fees"] == later_fees

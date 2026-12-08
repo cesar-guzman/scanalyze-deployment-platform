@@ -415,10 +415,12 @@ def process_bank_extract_message(body: str, receipt_handle: str, queue_url: str)
                     # 5. Fees object — sum sub-fields
                     chunk_fees = chunk_dict.get("fees")
                     if chunk_fees and isinstance(chunk_fees, dict):
-                        final_dict.setdefault("fees", {})
+                        final_fees = final_dict.get("fees") or {}
                         for fee_key in ["totalFees", "ivaOnFees"]:
                             if chunk_fees.get(fee_key) is not None:
-                                final_dict["fees"][fee_key] = (final_dict["fees"].get(fee_key) or 0) + chunk_fees[fee_key]
+                                final_fees[fee_key] = (final_fees.get(fee_key) or 0) + chunk_fees[fee_key]
+                        if final_fees:
+                            final_dict["fees"] = final_fees
             
             if final_dict is None:
                 log_event("extract_failed_all_chunks", documentId=msg.documentId)
