@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = "scanalyze.document-journey.v1"
 MAX_BODY = 2 * 1024 * 1024
 STEPS = ("CREATE", "UPLOAD", "SUBMIT", "STATUS", "RESULT", "REPLAY")
+_STATUS_TRANSPORT_RETRIES = 2
 _CONFIG_FIELDS = frozenset({
     "schema_version", "environment", "processing_domain", "api_origin",
     "upload_host", "deployment_id", "region", "authorization_reference",
@@ -410,8 +411,16 @@ def run_smoke(
         _fail("DOCUMENT_ID_MISMATCH")
     passed("SUBMIT")
     updated_at = created_at
+    status_retries_remaining = _STATUS_TRANSPORT_RETRIES
     while True:
-        observed = call("STATUS", "GET", document_url, api_headers, None, 200, "DocumentStatusResponse")
+        try:
+            observed = call("STATUS", "GET", document_url, api_headers, None, 200, "DocumentStatusResponse")
+        except SmokeError as error:
+            if error.code != "REQUEST_OUTCOME_UNKNOWN" or not status_retries_remaining:
+                raise
+            status_retries_remaining -= 1
+            sleep(min(config.poll_interval_seconds, remaining()))
+            continue
         new_updated_at = _utc(observed["updatedAt"])
         if observed["documentId"] != document_id:
             _fail("DOCUMENT_ID_MISMATCH")
