@@ -27,7 +27,10 @@ Every response must meet the canonical schema and runtime identity/timestamp
 checks. The original CREATE response remains the replay baseline even after the
 document completes. A failed processing state, non-active processing condition,
 unexpected HTTP status, schema mismatch, journal failure, or exhausted budget
-stops execution. There are no automatic HTTP retries, including for throttling.
+stops execution. Only a `GET STATUS` with `REQUEST_OUTCOME_UNKNOWN` can be
+retried, at most twice per smoke. The existing polling delay, deadline, and
+request budget cover those retries. HTTP error responses and the other steps
+stop on error.
 
 ## Before any connected run
 
