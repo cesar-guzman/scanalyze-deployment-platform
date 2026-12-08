@@ -150,14 +150,18 @@ def _require_s3_artifact(
 class MetadataValidationError(ValueError):
     """Raised when non-authoritative message metadata violates its closed contract."""
 
-def is_already_extracted(bucket: str, key: str) -> bool:
+def is_already_extracted(bucket: str, key: str) -> bool | None:
+    """Return None when S3 cannot distinguish an absent key from denied access."""
     from ..aws import s3_client
     try:
         s3_client.head_object(Bucket=bucket, Key=key)
         return True
-    except ClientError as e:
-        if e.response['Error']['Code'] == '404':
+    except ClientError as error:
+        code = error.response.get("Error", {}).get("Code")
+        if code == "404":
             return False
+        if code == "403":
+            return None
         raise
 
 
@@ -450,14 +454,18 @@ def process_bank_extract_message(body: str, receipt_handle: str, queue_url: str)
             if conf_val is not None:
                 log_event("bank_confidence_extracted", documentId=msg.documentId, confidence=conf_val)
             
-            if not artifact_created:
+            if not artifact_created or artifact_exists is None:
+                # A conditional write plus exact readback resolves an ambiguous HEAD.
+                readback_proof = (
+                    {**proof, "content_sha256": content_sha256} if artifact_created else proof
+                )
                 content_sha256 = _require_s3_artifact(
                     structured_bucket=structured_bucket,
                     structured_key=structured_key,
                     customer_id=msg.customer_id,
                     deployment_id=msg.deployment_id,
                     document_id=msg.documentId,
-                    proof=proof,
+                    proof=readback_proof,
                 )
 
             update_document_status(
