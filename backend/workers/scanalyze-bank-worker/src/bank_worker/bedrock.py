@@ -5,7 +5,7 @@ from .aws import bedrock_client
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "2.1.1"
+PROMPT_VERSION = "2.1.2"
 
 SYSTEM_PROMPT = """Actúas como un extractor determinista de datos financieros especializado en estados de cuenta bancarios de cualquier banco del mundo (México, Estados Unidos, Europa, etc).
 
@@ -44,7 +44,12 @@ Reglas de extracción:
   Si aparecen, usa un objeto con los importes numéricos impresos en totalFees o ivaOnFees y omite cada importe ausente.
 - interestEarned: intereses ganados en el periodo (si aparecen).
 - interestCharged: intereses cobrados en el periodo (si aparecen).
-- overallConfidence: Evalúa de 0 a 100 según qué tan legible es el texto OCR y qué tan completa es la información extraída. Si faltan campos clave (banco, titular, saldos) o el texto es muy corto/ilegible, baja la confianza.
+- overallConfidence: Puntúa de 0 a 100 la fidelidad de la extracción al texto OCR.
+  Un estado breve o con una sola transacción puede estar completo. No bajes la confianza por la longitud,
+  el número de transacciones ni por la ausencia de campos opcionales como fees, CLABE o intereses.
+  Una puntuación alta requiere que los campos clave visibles (banco, titular, periodo, saldos y movimientos)
+  se lean con claridad y que los importes sean coherentes. Baja la confianza si faltan campos clave
+  en el documento o si el OCR es ilegible, está truncado o contiene datos contradictorios.
 
 <<DOC>>
 {ocr_text}

@@ -3,6 +3,8 @@
 Este worker procesa tareas de extracción de datos bancarios para el tenant `bank`.
 Se encarga de leer el resultado de OCR de S3, enviarlo a Amazon Bedrock (Claude 3 Haiku por defecto) mediante un prompt estricto y un schema JSON (1.0), normalizar el resultado de vuelta, guardarlo en S3 (structured bucket) y actualizar DynamoDB.
 
+La rúbrica de Bedrock evalúa la fidelidad al OCR, la legibilidad de los campos clave y la coherencia de los importes. Un estado breve, con una sola transacción o sin comisiones impresas puede estar completo. El worker sigue aplicando sus validaciones de calidad al resultado.
+
 ## Arquitectura
 
 - **Trigger**: SQS Long Polling (`bank-extract_url`)
