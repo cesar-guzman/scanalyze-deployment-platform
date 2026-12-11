@@ -25,6 +25,7 @@
       "type": "string",
       "enum": [
         "sandbox",
+        "dev",
         "staging",
         "production"
       ]

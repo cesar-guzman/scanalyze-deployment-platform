@@ -254,8 +254,10 @@ if [[ -n "$INFRASTRUCTURE_SELECTION$RELEASE_BUNDLE$INFRASTRUCTURE_BINDINGS$EXPEC
     || die "Infrastructure transport requires all fixed inputs"
   [[ "$EXPECTED_INFRASTRUCTURE_BINDINGS_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] \
     || die "Infrastructure transport requires its exact reviewed digest"
-  [[ "$ENVIRONMENT" == "staging" ]] || die "Infrastructure transport is restricted to staging"
-  case "$LAYER" in platform|edge-identity|edge) ;; *) die "Infrastructure transport layer is not allowed" ;; esac
+  case "$ENVIRONMENT:$LAYER" in
+    dev:platform|dev:edge-identity|dev:edge|dev:services|staging:platform|staging:edge-identity|staging:edge) ;;
+    *) die "Infrastructure transport scope is not allowed" ;;
+  esac
   [[ "$ACTION" == "plan" ]] || die "Saved-plan apply cannot accept infrastructure inputs"
 fi
 

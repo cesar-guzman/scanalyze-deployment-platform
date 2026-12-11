@@ -455,8 +455,9 @@ def _validated_plan_inputs(
     expected = PLAN_INPUT_FIELDS | INFRASTRUCTURE_PATH_FIELDS | {INFRASTRUCTURE_DIGEST_FIELD}
     if (
         set(supplied) != expected
-        or context.get("environment") != "staging"
-        or context.get("layer") not in {"platform", "edge-identity", "edge"}
+        or context.get("environment") not in LIVE_NONPRODUCTION_ENVIRONMENTS
+        or (context.get("layer") not in {"platform", "edge-identity", "edge"}
+            and (context.get("environment"), context.get("layer")) != ("dev", "services"))
     ):
         raise AuthorizationError("infrastructure transport scope is invalid")
     digest = supplied[INFRASTRUCTURE_DIGEST_FIELD]

@@ -18,7 +18,7 @@
   ],
   "properties": {
     "schema_version": { "const": "release-deployment-projection.v1" },
-    "target": { "type": "string", "enum": ["sandbox", "staging", "production"] },
+    "target": { "type": "string", "enum": ["sandbox", "dev", "staging", "production"] },
     "release_id": { "type": "string", "pattern": "^rel_" },
     "release_version": { "type": "string" },
     "release_manifest_digest": { "$ref": "#/$defs/sha256" },

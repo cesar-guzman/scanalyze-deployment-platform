@@ -18,6 +18,7 @@ import os
 import re
 import stat
 import subprocess
+import zlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -52,7 +53,7 @@ from tooling.validate_github_deployment_identity import (
     derive_oidc_subject,
     environment_configuration_digest,
 )
-from tooling.deployment_infrastructure_selection import bind_infrastructure_variables
+from tooling.deployment_infrastructure_selection import _partition_for_region, bind_infrastructure_variables
 from tooling.release_policy_gate import build_deployment_projection
 
 
@@ -71,6 +72,7 @@ PLAN_DIR_NAME = "plan"
 # that control-plane limit and cap decoded bytes at the corresponding base64
 # ceiling so an accepted request is transportable without an alternate path.
 MAX_SEALED_REQUEST_BYTES = 36_000
+MAX_DEV_RELEASE_BYTES = 144_000
 MAX_ENCODED_REQUEST_BYTES = 48_000
 SEALED_REQUEST_ENV = "SCANALYZE_LIVE_INPUT_BUNDLE_B64"
 DIGEST = re.compile(r"^sha256:[a-f0-9]{64}$")
@@ -165,41 +167,95 @@ def read_live_infrastructure_source(path: Path) -> dict[str, Any]:
             os.close(directory)
 
 
+def _decode_dev_release_bundle(bundle: Mapping[str, Any]) -> dict[str, Any]:
+    """Read one bounded gzip member carried by the existing sealed Environment input."""
+    if set(bundle) != {"gzip_base64"}:
+        _fail("DEV_RELEASE_BUNDLE_INVALID")
+    try:
+        compressed = base64.b64decode(bundle["gzip_base64"], validate=True)
+        decoder = zlib.decompressobj(wbits=zlib.MAX_WBITS + 16)
+        payload = decoder.decompress(compressed, MAX_DEV_RELEASE_BYTES + 1)
+        if len(payload) > MAX_DEV_RELEASE_BYTES or not decoder.eof or decoder.unused_data:
+            _fail("DEV_RELEASE_BUNDLE_INVALID")
+        decoded = json.loads(payload, object_pairs_hook=_reject_duplicate_json_pairs)
+    except (TypeError, ValueError, zlib.error):
+        _fail("DEV_RELEASE_BUNDLE_INVALID")
+    if not isinstance(decoded, dict):
+        _fail("DEV_RELEASE_BUNDLE_INVALID")
+    return decoded
+
+
 def bind_live_infrastructure(
     *, selection: Mapping[str, Any], release_bundle: Mapping[str, Any],
     bindings: Mapping[str, Any], expected_bindings_digest: str,
     target: Mapping[str, Any], layer: str, release_digest: str,
-    now: datetime,
-) -> dict[str, str]:
+    now: datetime, contract_resolution: Mapping[str, Any] | None = None,
+    repo_root: Path = REPO_ROOT,
+) -> dict[str, Any]:
     """Reverify signed inputs and independent pins at both materialization and use."""
     try:
         selection, release_bundle, bindings, target = copy.deepcopy(
             (dict(selection), dict(release_bundle), dict(bindings), dict(target))
         )
+        environment = target.get("environment")
+        dev = environment == "dev"
+        services = dev and layer == "services"
+        edge_identity = dev and layer == "edge-identity"
+        edge = dev and layer == "edge"
         expected_fields = {
             "schema_version", "record_type", "layer", "target_digest",
             "selection_digest", "release_manifest_digest", "release_policy_digest",
             "release_projection_digest", "release_version",
         }
+        if dev:
+            expected_fields.add("release_bundle_digest")
+        if edge_identity:
+            expected_fields.add("contract_resolution_digest")
         if (
             set(bindings) != expected_fields
             or bindings["schema_version"] != "1"
             or bindings["record_type"] != "live_infrastructure_bindings"
             or bindings["layer"] != layer
-            or layer not in INFRASTRUCTURE_VARIABLES
-            or target.get("environment") != "staging"
+            or (layer not in INFRASTRUCTURE_VARIABLES and not services)
+            or environment not in LIVE_NONPRODUCTION_ENVIRONMENTS
             or target.get("status") != "READY"
             or now.tzinfo is None
             or not DIGEST.fullmatch(expected_bindings_digest)
             or canonical_digest(bindings) != expected_bindings_digest
             or bindings["release_manifest_digest"] != release_digest
-            or set(release_bundle) != {"manifest", "attestation", "trust_policy"}
         ):
+            _fail("INFRASTRUCTURE_TRANSPORT_BINDING_INVALID")
+        if dev:
+            if canonical_digest(release_bundle) != bindings["release_bundle_digest"]:
+                _fail("INFRASTRUCTURE_BUNDLE_DIGEST_MISMATCH")
+            release_bundle = _decode_dev_release_bundle(release_bundle)
+        bundle_fields = {"manifest", "attestation", "trust_policy"}
+        publication_args = {}
+        if edge_identity or edge:
+            bundle_fields.add("edge_authority")
+        if services or edge:
+            bundle_fields.add("publication_binding")
+            publication = release_bundle["publication_binding"]
+            anchor = {
+                "schema_version": "1", "deployment_id": target["deployment_id"],
+                "registry_version": target["registry_version"], "record_digest": target["record_digest"],
+            }
+            if publication["plan"]["pins"]["target_anchor_digest"] != canonical_digest(anchor):
+                _fail("DEV_PUBLICATION_TARGET_ANCHOR_MISMATCH")
+            publication_args = {
+                "publication_binding": publication,
+                "expected_publication_target": {
+                    **{key: target[key] for key in ("customer_id", "deployment_id", "account_id", "region", "environment")},
+                    "aws_partition": _partition_for_region(target["region"]),
+                },
+            }
+        if set(release_bundle) != bundle_fields:
             _fail("INFRASTRUCTURE_TRANSPORT_BINDING_INVALID")
         projection = build_deployment_projection(
             release_bundle["manifest"], release_bundle["attestation"],
-            release_bundle["trust_policy"], target="staging",
+            release_bundle["trust_policy"], target=environment,
             expected_policy_digest=bindings["release_policy_digest"], evaluated_at=now,
+            **publication_args,
         )
         if (
             projection["release_manifest_digest"] != release_digest
@@ -212,13 +268,53 @@ def bind_live_infrastructure(
             bindings["target_digest"], layer, projection,
             bindings["release_projection_digest"],
         )
-        if set(variables) != {INFRASTRUCTURE_VARIABLES[layer]}:
+        if services:
+            expected_variables = {"service_definitions", "alb_service_routes"}
+        else:
+            expected_variables = {INFRASTRUCTURE_VARIABLES[layer]}
+            if edge_identity:
+                from tooling.protected_dev_edge_identity import bind_dev_edge_identity
+
+                variables.update(bind_dev_edge_identity(
+                    release_bundle["edge_authority"], target=target,
+                    identity_contract=_dev_edge_identity_contract(contract_resolution, bindings),
+                    release_digest=release_digest, source_commit=release_bundle["manifest"]["source"]["commit"],
+                    source_root=repo_root, now=now,
+                ))
+                expected_variables.update({
+                    "alb_tls_server_name", "cors_allowed_origins", "api_authorization_routes",
+                    "legacy_identity_handoff_complete",
+                })
+            if edge:
+                from tooling.protected_dev_edge import bind_dev_edge
+
+                variables.update(bind_dev_edge(
+                    release_bundle["edge_authority"], projection=projection, target=target,
+                    release_digest=release_digest, now=now,
+                ))
+                expected_variables.update({"frontend_bucket_domain_name", "use_deployment_frontend_prefix"})
+        if set(variables) != expected_variables:
             _fail("INFRASTRUCTURE_VARIABLE_SET_INVALID")
         return variables
     except LiveInputMaterializationError:
         raise
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError, jsonschema.ValidationError):
         _fail("INFRASTRUCTURE_TRANSPORT_INVALID")
+
+
+def _dev_edge_identity_contract(resolution, bindings):
+    if not isinstance(resolution, Mapping):
+        _fail("DEV_EDGE_RESOLUTION_REQUIRED")
+    _verify_digest(resolution, "resolution_digest", "CONTRACT_RESOLUTION_DIGEST_MISMATCH")
+    if resolution["resolution_digest"] != bindings["contract_resolution_digest"]:
+        _fail("CONTRACT_RESOLUTION_DIGEST_MISMATCH")
+    contracts = [
+        item for item in resolution["required_contracts"]
+        if item["output_schema_version"] == "identity-control-plane/v1"
+    ]
+    if len(contracts) != 1:
+        _fail("DEV_EDGE_IDENTITY_CONTRACT_REQUIRED")
+    return contracts[0]
 
 
 def merge_live_infrastructure_variables(
@@ -1135,12 +1231,16 @@ def _validate_sealed_request(
         filename=f"nonprod-live-input-sealed-request.v{version}.schema.json",
         error_code="SEALED_REQUEST_INVALID",
     )
-    if version == "2" and (
-        claim.get("environment") != "staging"
-        or claim.get("layer") not in INFRASTRUCTURE_VARIABLES
-        or len(_json_bytes(sealed_request, compact=True)) > MAX_SEALED_REQUEST_BYTES
-    ):
-        _fail("INFRASTRUCTURE_TRANSPORT_SCOPE_INVALID")
+    if version == "2":
+        environment, layer = claim.get("environment"), claim.get("layer")
+        dev = environment == "dev"
+        if (
+            environment not in LIVE_NONPRODUCTION_ENVIRONMENTS
+            or (layer not in INFRASTRUCTURE_VARIABLES and not (dev and layer == "services"))
+            or dev != ("dev_release_bundle" in sealed_request["sources"])
+            or len(_json_bytes(sealed_request, compact=True)) > MAX_SEALED_REQUEST_BYTES
+        ):
+            _fail("INFRASTRUCTURE_TRANSPORT_SCOPE_INVALID")
     if sealed_request.get("sealed_request_digest") != stable_sealed_request_digest(
         sealed_request
     ):
@@ -1399,6 +1499,14 @@ def _build_bindings(
         "root_module_digest": release["root_module_digest"],
         "source_revision_digest": context["source_revision_digest"],
     }
+    if sealed_request["schema_version"] == "2" and claim["environment"] == "dev":
+        # The durable plan binds the full effective resolution for this DEV lane.
+        bindings["contract_resolution_digest"] = canonical_digest({
+            "record_type": "dev_effective_contract_resolution",
+            "resolution_digest": resolution["resolution_digest"],
+            "infrastructure_selection_digest": release["infrastructure_selection_digest"],
+            "release_bundle_digest": release["release_bundle_digest"],
+        })
     if set(bindings) != set(MATERIALIZED_PLAN_BINDING_FIELDS):
         _fail("SAVED_PLAN_BINDINGS_INCOMPLETE")
     for field in MATERIALIZED_PLAN_BINDING_FIELDS:
@@ -1545,8 +1653,11 @@ def materialize_live_inputs(
     infrastructure_digest = None
     if version == "2":
         release = sealed_request["release_bindings"]
-        root = _validate_private_root(private_root, repo_root)
-        bundle = read_live_infrastructure_source(root / "release-bundle.json")
+        if claim["environment"] == "dev":
+            bundle = {"gzip_base64": sources["dev_release_bundle"]}
+        else:
+            root = _validate_private_root(private_root, repo_root)
+            bundle = read_live_infrastructure_source(root / "release-bundle.json")
         if canonical_digest(bundle) != release["release_bundle_digest"]:
             _fail("INFRASTRUCTURE_BUNDLE_DIGEST_MISMATCH")
         source_documents["release_bundle"] = bundle
@@ -1561,6 +1672,10 @@ def materialize_live_inputs(
             "release_projection_digest": release["release_projection_digest"],
             "release_version": release["release_version"],
         }
+        if claim["environment"] == "dev":
+            infrastructure["release_bundle_digest"] = release["release_bundle_digest"]
+            if layer == "edge-identity":
+                infrastructure["contract_resolution_digest"] = sources["contract_resolution"]["resolution_digest"]
         infrastructure_digest = canonical_digest(infrastructure)
         bind_live_infrastructure(
             selection=source_documents["infrastructure_selection"],
@@ -1568,6 +1683,7 @@ def materialize_live_inputs(
             bindings=infrastructure, expected_bindings_digest=infrastructure_digest,
             target=source_documents["target_record"], layer=layer,
             release_digest=claim["release_digest"], now=now,
+            contract_resolution=sources["contract_resolution"], repo_root=repo_root,
         )
         source_documents["infrastructure_bindings"] = infrastructure
     context = _build_context(

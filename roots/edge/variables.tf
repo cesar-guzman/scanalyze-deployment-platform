@@ -126,6 +126,13 @@ variable "frontend_bucket_domain_name" {
   description = "Exact regional endpoint for the account-scoped frontend bucket"
 }
 
+variable "use_deployment_frontend_prefix" {
+  type        = bool
+  default     = false
+  nullable    = false
+  description = "Opt in to the protected deployment asset prefix for the frontend origin"
+}
+
 variable "aws_partition" {
   type        = string
   description = "AWS partition from edge-identity/v2"

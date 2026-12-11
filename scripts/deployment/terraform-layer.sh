@@ -55,6 +55,7 @@ INFRASTRUCTURE_SELECTION=""
 RELEASE_BUNDLE=""
 INFRASTRUCTURE_BINDINGS=""
 EXPECTED_INFRASTRUCTURE_BINDINGS_DIGEST=""
+INFRASTRUCTURE_PLAN_CREATED_AT=""
 
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
@@ -79,17 +80,25 @@ while [[ "$#" -gt 0 ]]; do
     --release-bundle) [[ -n "${2:-}" ]] || die "--release-bundle requires a value"; RELEASE_BUNDLE="$2"; shift 2 ;;
     --infrastructure-bindings) [[ -n "${2:-}" ]] || die "--infrastructure-bindings requires a value"; INFRASTRUCTURE_BINDINGS="$2"; shift 2 ;;
     --expected-infrastructure-bindings-digest) [[ -n "${2:-}" ]] || die "--expected-infrastructure-bindings-digest requires a value"; EXPECTED_INFRASTRUCTURE_BINDINGS_DIGEST="$2"; shift 2 ;;
+    --infrastructure-plan-created-at) [[ -n "${2:-}" ]] || die "--infrastructure-plan-created-at requires a value"; INFRASTRUCTURE_PLAN_CREATED_AT="$2"; shift 2 ;;
     *) die "unknown option: $1" ;;
   esac
 done
+
+if [[ -n "$INFRASTRUCTURE_PLAN_CREATED_AT" ]]; then
+  [[ "$ACTION" == observe && "$ENVIRONMENT" == dev && ( "$LAYER" == edge || "$LAYER" == edge-identity ) && -n "$INFRASTRUCTURE_SELECTION" ]] \
+    || die "A saved Plan timestamp is accepted only for read-only DEV edge observation"
+fi
 
 if [[ -n "$INFRASTRUCTURE_SELECTION$RELEASE_BUNDLE$INFRASTRUCTURE_BINDINGS$EXPECTED_INFRASTRUCTURE_BINDINGS_DIGEST" ]]; then
   [[ -n "$INFRASTRUCTURE_SELECTION" && -n "$RELEASE_BUNDLE" && -n "$INFRASTRUCTURE_BINDINGS" ]] \
     || die "Infrastructure transport requires all fixed inputs"
   [[ "$EXPECTED_INFRASTRUCTURE_BINDINGS_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] \
     || die "Infrastructure transport requires its exact reviewed digest"
-  [[ "$ENVIRONMENT" == "staging" ]] || die "Infrastructure transport is restricted to staging"
-  case "$LAYER" in platform|edge-identity|edge) ;; *) die "Infrastructure transport layer is not allowed" ;; esac
+  case "$ENVIRONMENT:$LAYER" in
+    dev:platform|dev:edge-identity|dev:edge|dev:services|staging:platform|staging:edge-identity|staging:edge) ;;
+    *) die "Infrastructure transport scope is not allowed" ;;
+  esac
 fi
 
 [[ -n "$LAYER" ]] || die "--layer is required"
@@ -536,7 +545,8 @@ PY
   if [[ -n "$INFRASTRUCTURE_SELECTION" ]]; then
     python3 - "$REPO_ROOT" "$MATERIALIZED_VARS" "$TARGET_RECORD" \
       "$INFRASTRUCTURE_SELECTION" "$RELEASE_BUNDLE" "$INFRASTRUCTURE_BINDINGS" \
-      "$EXPECTED_INFRASTRUCTURE_BINDINGS_DIGEST" "$LAYER" "$RELEASE_DIGEST" <<'PY_INFRA'
+      "$EXPECTED_INFRASTRUCTURE_BINDINGS_DIGEST" "$LAYER" "$RELEASE_DIGEST" "$RESOLVED_INPUT" \
+      "$INFRASTRUCTURE_PLAN_CREATED_AT" <<'PY_INFRA'
 import os
 import stat
 import sys
@@ -544,7 +554,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 (repo, variables_path, target_path, selection_path, bundle_path,
- bindings_path, expected_digest, layer, release_digest) = sys.argv[1:]
+ bindings_path, expected_digest, layer, release_digest, resolution_path, planned_at) = sys.argv[1:]
 sys.path.insert(0, repo)
 from tooling.nonprod_live_input_materializer import (
     _json_bytes, _read_private_output, merge_live_infrastructure_variables,
@@ -552,14 +562,23 @@ from tooling.nonprod_live_input_materializer import (
 )
 
 try:
+    now = datetime.now(UTC)
+    evaluated_at = datetime.fromisoformat(planned_at) if planned_at else now
+    if evaluated_at.tzinfo is None or evaluated_at > now:
+        raise ValueError("saved Plan timestamp is invalid")
+    target = _read_private_output(Path(target_path))
+    resolution = None
+    if layer == "edge-identity" and target["environment"] == "dev":
+        resolution = _read_private_output(Path(resolution_path))
     merged = merge_live_infrastructure_variables(
         _read_private_output(Path(variables_path)),
         selection=read_live_infrastructure_source(Path(selection_path)),
         release_bundle=read_live_infrastructure_source(Path(bundle_path)),
         bindings=read_live_infrastructure_source(Path(bindings_path)),
         expected_bindings_digest=expected_digest,
-        target=_read_private_output(Path(target_path)),
-        layer=layer, release_digest=release_digest, now=datetime.now(UTC),
+        target=target,
+        layer=layer, release_digest=release_digest, now=evaluated_at,
+        contract_resolution=resolution, repo_root=Path(repo),
     )
     descriptor = os.open(variables_path, os.O_WRONLY | os.O_NOFOLLOW)
     with os.fdopen(descriptor, "wb") as handle:

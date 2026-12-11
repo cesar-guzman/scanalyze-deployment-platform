@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://scanalyze.dev/schemas/deployment-infrastructure-selection.v1.schema.json",
   "title": "Deployment Infrastructure Selection v1",
-  "description": "Closed selection of existing AWS infrastructure resources for production deployment.",
+  "description": "Closed selection of existing AWS infrastructure and scoped DEV routing.",
   "type": "object",
   "required": [
     "schema_version",
@@ -61,7 +61,8 @@
       "enum": [
         "platform",
         "edge",
-        "edge-identity"
+        "edge-identity",
+        "services"
       ]
     },
     "target_digest": {
@@ -69,6 +70,52 @@
     },
     "release_digest": {
       "$ref": "#/$defs/digest"
+    },
+    "routing": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["alb_tls_server_name"],
+          "properties": {"alb_tls_server_name": {"type": "string", "maxLength": 253}}
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["processing_domain", "service_definitions", "alb_service_routes"],
+          "properties": {
+            "processing_domain": {"enum": ["bank", "personal", "gov"]},
+            "service_definitions": {
+              "type": "array", "minItems": 8, "maxItems": 8,
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["name", "cpu", "memory", "desired_count"],
+                "properties": {
+                  "name": {"type": "string"},
+                  "cpu": {"type": "integer", "minimum": 256, "maximum": 16384},
+                  "memory": {"type": "integer", "minimum": 512, "maximum": 122880},
+                  "desired_count": {"type": "integer", "minimum": 0, "maximum": 10}
+                }
+              }
+            },
+            "alb_service_routes": {
+              "type": "object", "additionalProperties": false,
+              "required": ["scanalyze-ingest-api"],
+              "properties": {
+                "scanalyze-ingest-api": {
+                  "type": "object", "additionalProperties": false,
+                  "required": ["priority", "path_patterns"],
+                  "properties": {
+                    "priority": {"type": "integer", "minimum": 1, "maximum": 50000},
+                    "path_patterns": {
+                      "type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true,
+                      "items": {"enum": ["/api/v1/*", "/api/v2/*"]}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "selections": {
       "type": "object",

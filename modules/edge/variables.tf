@@ -118,6 +118,18 @@ variable "frontend_bucket_domain_name" {
   description = "Exact regional endpoint for the account-scoped frontend bucket"
 }
 
+variable "use_deployment_frontend_prefix" {
+  type        = bool
+  default     = false
+  nullable    = false
+  description = "Use the verified DEV deployment prefix for frontend assets"
+
+  validation {
+    condition     = !var.use_deployment_frontend_prefix || var.environment == "dev"
+    error_message = "The deployment frontend prefix is permitted only for DEV."
+  }
+}
+
 # Upstream contract
 variable "upstream_contract_digest" {
   type        = string
