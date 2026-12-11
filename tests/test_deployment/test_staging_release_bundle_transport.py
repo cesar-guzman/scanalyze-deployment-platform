@@ -110,7 +110,7 @@ def test_staging_bundle_must_match_approved_pin(tmp_path: Path) -> None:
     b'{"duplicate": true, "duplicate": false}',
     b'{"nonfinite": NaN}',
     b" " * (MAX_DEV_RELEASE_BYTES + 1),
-])
+], ids=("duplicate-key", "nonfinite", "oversized"))
 def test_staging_denies_malformed_or_oversized_embedded_json(tmp_path: Path, payload: bytes) -> None:
     sealed, claim, _ = fixtures._sealed_v2()
     _seal(sealed, claim, _pack(payload))
