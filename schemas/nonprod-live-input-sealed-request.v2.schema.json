@@ -179,6 +179,10 @@
           "type": "string", "minLength": 1, "maxLength": 36000,
           "pattern": "^[A-Za-z0-9+/]+={0,2}$"
         },
+        "staging_release_bundle": {
+          "type": "string", "minLength": 1, "maxLength": 36000,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+        },
         "infrastructure_selection": {
           "type": "object",
           "minProperties": 1

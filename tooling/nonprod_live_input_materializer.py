@@ -167,21 +167,29 @@ def read_live_infrastructure_source(path: Path) -> dict[str, Any]:
             os.close(directory)
 
 
-def _decode_dev_release_bundle(bundle: Mapping[str, Any]) -> dict[str, Any]:
-    """Read one bounded gzip member carried by the existing sealed Environment input."""
+def _decode_embedded_release_bundle(
+    bundle: Mapping[str, Any], *, error_code: str
+) -> dict[str, Any]:
+    """Read one bounded gzip member from the existing sealed Environment input."""
     if set(bundle) != {"gzip_base64"}:
-        _fail("DEV_RELEASE_BUNDLE_INVALID")
+        _fail(error_code)
+
+    def reject_constant(_value: str) -> None:
+        _fail(error_code)
+
     try:
         compressed = base64.b64decode(bundle["gzip_base64"], validate=True)
         decoder = zlib.decompressobj(wbits=zlib.MAX_WBITS + 16)
         payload = decoder.decompress(compressed, MAX_DEV_RELEASE_BYTES + 1)
         if len(payload) > MAX_DEV_RELEASE_BYTES or not decoder.eof or decoder.unused_data:
-            _fail("DEV_RELEASE_BUNDLE_INVALID")
-        decoded = json.loads(payload, object_pairs_hook=_reject_duplicate_json_pairs)
+            _fail(error_code)
+        decoded = json.loads(
+            payload, object_pairs_hook=_reject_duplicate_json_pairs, parse_constant=reject_constant
+        )
     except (TypeError, ValueError, zlib.error):
-        _fail("DEV_RELEASE_BUNDLE_INVALID")
+        _fail(error_code)
     if not isinstance(decoded, dict):
-        _fail("DEV_RELEASE_BUNDLE_INVALID")
+        _fail(error_code)
     return decoded
 
 
@@ -199,6 +207,7 @@ def bind_live_infrastructure(
         )
         environment = target.get("environment")
         dev = environment == "dev"
+        embedded_bundle = dev or (environment == "staging" and "release_bundle_digest" in bindings)
         services = dev and layer == "services"
         edge_identity = dev and layer == "edge-identity"
         edge = dev and layer == "edge"
@@ -207,7 +216,7 @@ def bind_live_infrastructure(
             "selection_digest", "release_manifest_digest", "release_policy_digest",
             "release_projection_digest", "release_version",
         }
-        if dev:
+        if embedded_bundle:
             expected_fields.add("release_bundle_digest")
         if edge_identity:
             expected_fields.add("contract_resolution_digest")
@@ -225,10 +234,13 @@ def bind_live_infrastructure(
             or bindings["release_manifest_digest"] != release_digest
         ):
             _fail("INFRASTRUCTURE_TRANSPORT_BINDING_INVALID")
-        if dev:
+        if embedded_bundle:
             if canonical_digest(release_bundle) != bindings["release_bundle_digest"]:
                 _fail("INFRASTRUCTURE_BUNDLE_DIGEST_MISMATCH")
-            release_bundle = _decode_dev_release_bundle(release_bundle)
+            release_bundle = _decode_embedded_release_bundle(
+                release_bundle,
+                error_code="DEV_RELEASE_BUNDLE_INVALID" if dev else "STAGING_RELEASE_BUNDLE_INVALID",
+            )
         bundle_fields = {"manifest", "attestation", "trust_policy"}
         publication_args = {}
         if edge_identity or edge:
@@ -1238,6 +1250,10 @@ def _validate_sealed_request(
             environment not in LIVE_NONPRODUCTION_ENVIRONMENTS
             or (layer not in INFRASTRUCTURE_VARIABLES and not (dev and layer == "services"))
             or dev != ("dev_release_bundle" in sealed_request["sources"])
+            or (
+                environment != "staging"
+                and "staging_release_bundle" in sealed_request["sources"]
+            )
             or len(_json_bytes(sealed_request, compact=True)) > MAX_SEALED_REQUEST_BYTES
         ):
             _fail("INFRASTRUCTURE_TRANSPORT_SCOPE_INVALID")
@@ -1499,10 +1515,12 @@ def _build_bindings(
         "root_module_digest": release["root_module_digest"],
         "source_revision_digest": context["source_revision_digest"],
     }
-    if sealed_request["schema_version"] == "2" and claim["environment"] == "dev":
-        # The durable plan binds the full effective resolution for this DEV lane.
+    environment = claim["environment"]
+    embedded_bundle = environment == "dev" or "staging_release_bundle" in sealed_request["sources"]
+    if sealed_request["schema_version"] == "2" and embedded_bundle:
+        # Keep the exact release and selection bound across Plan and Apply.
         bindings["contract_resolution_digest"] = canonical_digest({
-            "record_type": "dev_effective_contract_resolution",
+            "record_type": f"{environment}_effective_contract_resolution",
             "resolution_digest": resolution["resolution_digest"],
             "infrastructure_selection_digest": release["infrastructure_selection_digest"],
             "release_bundle_digest": release["release_bundle_digest"],
@@ -1655,6 +1673,8 @@ def materialize_live_inputs(
         release = sealed_request["release_bindings"]
         if claim["environment"] == "dev":
             bundle = {"gzip_base64": sources["dev_release_bundle"]}
+        elif "staging_release_bundle" in sources:
+            bundle = {"gzip_base64": sources["staging_release_bundle"]}
         else:
             root = _validate_private_root(private_root, repo_root)
             bundle = read_live_infrastructure_source(root / "release-bundle.json")
@@ -1672,10 +1692,10 @@ def materialize_live_inputs(
             "release_projection_digest": release["release_projection_digest"],
             "release_version": release["release_version"],
         }
-        if claim["environment"] == "dev":
+        if claim["environment"] == "dev" or "staging_release_bundle" in sources:
             infrastructure["release_bundle_digest"] = release["release_bundle_digest"]
-            if layer == "edge-identity":
-                infrastructure["contract_resolution_digest"] = sources["contract_resolution"]["resolution_digest"]
+        if claim["environment"] == "dev" and layer == "edge-identity":
+            infrastructure["contract_resolution_digest"] = sources["contract_resolution"]["resolution_digest"]
         infrastructure_digest = canonical_digest(infrastructure)
         bind_live_infrastructure(
             selection=source_documents["infrastructure_selection"],

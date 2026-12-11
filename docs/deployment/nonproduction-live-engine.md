@@ -212,6 +212,16 @@ and is rejected here. Neither private value may be printed or persisted as an
 artifact. Never attach the decoded root, generated files, raw plans, state, AWS
 responses or credentials to GitHub artifacts, logs, Linear, NotebookLM or a PR.
 
+For v2 staging infrastructure selection, the reviewed seal can carry
+`sources.staging_release_bundle` as one Base64-encoded gzip member containing the
+signed release bundle JSON. Pin the canonical digest of
+`{"gzip_base64": "<encoded bundle>"}` in `release_bindings.release_bundle_digest`
+before calculating the seal and claim digests. Both materialization passes use
+the same sealed bytes and persist the private compressed wrapper for action-time
+verification. The original private JSON source remains supported for staging
+seals without the field. A Plan created with the embedded transport must use
+the same transport and bundle digest for its separately approved Apply.
+
 The workflow shape enforces these boundaries:
 
 1. one manual `dev` or `staging` dispatch selects exactly one `plan` or `apply`
