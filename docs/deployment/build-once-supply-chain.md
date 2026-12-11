@@ -83,6 +83,41 @@ GUG-125 owns live registry copy and destination digest readback.
 - PR validation runs `make supply-chain-check` without OIDC or AWS credentials.
 - The legacy cloud publication job remains an explicit terminal failure until GUG-125.
 
+## Preparing an unsigned signing packet
+
+The protected build and independent verifier provide `release.v2.json`,
+`release-trust-policy.v1.json`, `release-verification-inputs.v1.json`,
+`approved-signer.json`, `release-vsa-kms-authority.v1.json`, and the 40
+originals under `evidence/sha256/<digest>`. Run the assembler with the actual
+protected build checkout SHA and a new output directory:
+
+```bash
+python -B -m tooling.release_signing_packet \
+  --input-dir "$verified_release_inputs" \
+  --output-dir "$new_private_release_output" \
+  --source-commit "$(git rev-parse HEAD)"
+```
+
+The output contains `packet/` and `release-candidate-hashes.json` as siblings.
+After those inputs exist, the protected `main` build can add this step.
+Its checkout needs full history and the repository's Python test dependencies.
+
+```yaml
+- name: Prepare PR 146 signing candidate
+  id: signing-candidate
+  uses: ./.github/actions/prepare-release-signing-packet
+  with:
+    verified-input-dir: ${{ steps.verified-inputs.outputs.directory }}
+```
+
+Use the directory output from the actual step that materializes verified
+inputs. The action verifies the merge and requirements blob and uploads only
+the candidate hash receipt. Transfer the `packet-dir` output to private release
+custody before the runner exits.
+The builder and verifier infrastructure must supply real evidence before this
+step runs. The authenticated approval channel supplies the signer with a
+separate `firma-approved-pins.json` after reviewing the candidate.
+
 ## Terraform boundary
 
 `modules/services` rejects mutable service images. The GUG-125 orchestrator must construct tfvars from the verified deployment projection, compare destination registry digests with the source manifest, save the plan, and apply that exact reviewed plan. Terraform is not a cryptographic verifier and must never parse an unverified manifest directly.
