@@ -25,11 +25,12 @@ module "edge" {
   release_version         = var.release_version
   release_manifest_digest = var.release_manifest_digest
 
-  domain_name                 = var.domain_name
-  route53_zone_id             = var.route53_zone_id
-  api_gateway_id              = var.api_gateway_id
-  api_gateway_endpoint        = var.api_gateway_endpoint
-  frontend_bucket_domain_name = var.frontend_bucket_domain_name
+  domain_name                    = var.domain_name
+  route53_zone_id                = var.route53_zone_id
+  api_gateway_id                 = var.api_gateway_id
+  api_gateway_endpoint           = var.api_gateway_endpoint
+  frontend_bucket_domain_name    = var.frontend_bucket_domain_name
+  use_deployment_frontend_prefix = var.use_deployment_frontend_prefix
 
   aws_partition                    = var.aws_partition
   cognito_user_pool_id             = var.cognito_user_pool_id

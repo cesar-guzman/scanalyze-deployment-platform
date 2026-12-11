@@ -506,7 +506,7 @@ def test_infrastructure_plan_rejects_invalid_independent_pin(digest: str) -> Non
         build_plan_intent(context=context, expected_bindings=bindings, plan_inputs=inputs)
 
 
-@pytest.mark.parametrize(("environment", "layer"), [("dev", "platform"), ("staging", "network")])
+@pytest.mark.parametrize(("environment", "layer"), [("dev", "network"), ("staging", "services")])
 def test_infrastructure_plan_rejects_unreviewed_environment_or_layer(environment: str, layer: str) -> None:
     context, bindings, inputs = _infrastructure_plan_case(environment, layer)
     with pytest.raises(AuthorizationError, match="scope"):

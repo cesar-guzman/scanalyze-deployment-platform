@@ -2723,7 +2723,10 @@ def _post_apply_observe_command(
         if not isinstance(domain, str):
             raise AuthorizationError("post-apply runtime origin is invalid")
         command.extend(("--domain-name", domain))
-    command.extend(infrastructure_transport_arguments(package.context, package.plan_inputs))
+    infrastructure_args = infrastructure_transport_arguments(package.context, package.plan_inputs)
+    command.extend(infrastructure_args)
+    if infrastructure_args and context["environment"] == "dev" and context["layer"] in {"edge", "edge-identity"}:
+        command.extend(("--infrastructure-plan-created-at", str(plan_record["created_at"])))
     return tuple(command)
 
 

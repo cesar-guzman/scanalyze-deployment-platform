@@ -19,6 +19,7 @@ resource "aws_cloudfront_distribution" "main" {
   origin {
     domain_name              = var.frontend_bucket_domain_name
     origin_id                = "s3-frontend"
+    origin_path              = var.use_deployment_frontend_prefix ? "/releases/${var.deployment_id}" : null
     origin_access_control_id = aws_cloudfront_origin_access_control.s3.id
   }
 

@@ -795,8 +795,8 @@ def build_deployment_projection(
         (manifest, attestation, policy, publication_binding, expected_publication_target))
     if (publication_binding is None) != (expected_publication_target is None):
         raise ValueError("publication binding and exact expected target must be supplied together")
-    if target not in {"sandbox", "staging", "production"}:
-        raise ValueError("target must be sandbox, staging, or production")
+    if target not in {"sandbox", "dev", "staging", "production"}:
+        raise ValueError("target must be sandbox, dev, staging, or production")
     checked_at = evaluated_at if evaluated_at is not None else datetime.now(UTC)
     decision = evaluate_release(
         manifest,
@@ -957,7 +957,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--attestation", type=Path, required=True)
     parser.add_argument("--policy", type=Path, required=True)
     parser.add_argument("--expected-policy-digest", required=True)
-    parser.add_argument("--target", choices=("sandbox", "staging", "production"))
+    parser.add_argument("--target", choices=("sandbox", "dev", "staging", "production"))
     parser.add_argument("--projection-out", type=Path)
     args = parser.parse_args(argv)
 

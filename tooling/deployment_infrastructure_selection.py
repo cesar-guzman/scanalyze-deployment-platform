@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -244,7 +245,7 @@ def bind_infrastructure_variables(
     layer: str,
     release: dict,
     expected_release_digest: str,
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """Bind a verified infrastructure selection to an exact target, layer, and release.
     
     This ensures that the variables are only emitted if the selection matches an
@@ -306,10 +307,46 @@ def bind_infrastructure_variables(
         if "record_digest" in release:
             _require(release.get("record_digest") == expected_release_digest, "release internal digest mismatch")
 
-    # 5. Extract variables for the exact layer
+    if target["environment"] == "dev" and layer in {"edge-identity", "services"}:
+        routing = selection.get("routing", {})
+        if layer == "edge-identity":
+            _require(set(routing) == {"alb_tls_server_name"}, "DEV TLS routing is required")
+            hostname = routing["alb_tls_server_name"]
+            label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+            _require(re.fullmatch(rf"{label}(?:\.{label})+", hostname), "invalid TLS hostname")
+            try:
+                ipaddress.ip_address(hostname)
+            except ValueError:
+                return {**layer_bindings[layer], "alb_tls_server_name": hostname}
+            raise ValueError("TLS hostname cannot be an IP address")
+        _require(release_schema_version == "release-deployment-projection.v2",
+                 "DEV services require a destination publication projection")
+        return _dev_service_routing(routing, release["service_images"])
+
+    _require("routing" not in selection, "routing is restricted to DEV services and edge-identity")
     _require(layer in layer_bindings, f"no infrastructure selection found for layer {layer!r}")
-    
     return layer_bindings[layer]
+
+
+def _dev_service_routing(routing: dict, images: dict[str, str]) -> dict[str, Any]:
+    _require(set(routing) == {"processing_domain", "service_definitions", "alb_service_routes"},
+             "DEV service routing is required")
+    services = routing["service_definitions"]
+    poller = "scanalyze-ocr-poll-worker"
+    expected_names = {f"scanalyze-{service}" for service in images} | {poller}
+    _require({service["name"] for service in services} == expected_names,
+             "DEV service definitions must cover the seven signed images and the OCR poller")
+    definitions = []
+    for service in services:
+        name = service["name"]
+        image_key = "ocr-worker" if name == poller else name.removeprefix("scanalyze-")
+        definition = {**service, "image": images[image_key]}
+        if name == "scanalyze-ingest-api":
+            definition.update(port=80, health_check_path="/health", extra_environment=[{
+                "name": "SCANALYZE_PROCESSING_DOMAIN", "value": routing["processing_domain"],
+            }])
+        definitions.append(definition)
+    return {"service_definitions": definitions, "alb_service_routes": routing["alb_service_routes"]}
 
 
 def emit_variables(
