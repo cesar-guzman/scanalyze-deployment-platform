@@ -1,0 +1,50 @@
+name: Prepare PR 146 release signing candidate
+description: Assemble signing inputs and export candidate hashes for independent approval.
+inputs:
+  verified-input-dir:
+    description: Private directory populated by the protected builder and independent verifier.
+    required: true
+outputs:
+  packet-dir:
+    description: Private signing candidate directory for the calling job's custody step.
+    value: ${{ steps.assemble.outputs.packet-dir }}
+  candidate-hashes:
+    description: Path of the candidate hash receipt, pending independent approval.
+    value: ${{ steps.assemble.outputs.candidate-hashes }}
+runs:
+  using: composite
+  steps:
+    - name: Check source and assemble the signing candidate
+      id: assemble
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        VERIFIED_INPUT_DIR: ${{ inputs.verified-input-dir }}
+      run: |
+        set -euo pipefail
+        test "$GITHUB_REPOSITORY" = cesar-guzman/scanalyze-deployment-platform
+        test "$GITHUB_REF" = refs/heads/main
+        test "$GITHUB_EVENT_NAME" = workflow_dispatch
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        pr146_merge=c45ada6eac48e4ac78178b527940ec22914c99a5
+        requirements=backend/workers/scanalyze-ingest-api/requirements.txt
+        git merge-base --is-ancestor "$pr146_merge" "$GITHUB_SHA"
+        test "$(git rev-parse "$GITHUB_SHA:$requirements")" = \
+          "$(git rev-parse "$pr146_merge:$requirements")"
+        test -n "$VERIFIED_INPUT_DIR"
+        umask 077
+        candidate_root="$(mktemp -d "$RUNNER_TEMP/release-signing-candidate.XXXXXX")"
+        python -B -m tooling.release_signing_packet \
+          --input-dir "$VERIFIED_INPUT_DIR" \
+          --output-dir "$candidate_root/result" \
+          --source-commit "$GITHUB_SHA"
+        printf 'packet-dir=%s\n' "$candidate_root/result/packet" >> "$GITHUB_OUTPUT"
+        printf 'candidate-hashes=%s\n' "$candidate_root/result/release-candidate-hashes.json" >> "$GITHUB_OUTPUT"
+
+    - name: Upload candidate hashes for independent review
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: release-signing-candidate-hashes-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ steps.assemble.outputs.candidate-hashes }}
+        if-no-files-found: error
+        retention-days: 14
