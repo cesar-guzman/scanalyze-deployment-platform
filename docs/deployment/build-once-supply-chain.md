@@ -38,6 +38,30 @@ The deployment projection exists only after `tooling/release_policy_gate.py` pas
 
 Every artifact requires an exact digest, SPDX 2.3 JSON SBOM, vulnerability scan, SLSA provenance, and signature bundle. SPDX 2.3 is explicit because it is the newest SPDX JSON version supported by the pinned Syft generator; an upgrade requires a reviewed toolchain and schema change. Container artifacts also require a digest-pinned base image.
 
+## Build the release ZIP files
+
+Build the frontend with Node 22 and the committed lockfile in the reviewed
+checkout. Then package the three archives into a new private directory:
+
+```bash
+(cd frontend/scanalyze-frontend-ui && npm ci && npm run build)
+python -B -m tooling.release_build_archives \
+  --frontend-dist frontend/scanalyze-frontend-ui/dist \
+  --expected-commit "$reviewed_source_commit" \
+  --output-dir "$new_archive_directory"
+(cd "$new_archive_directory" && shasum -a 256 -c SHA256SUMS)
+```
+
+The two Lambda ZIPs contain identical Python sources from the reviewed Git
+tree. Terraform selects the entrypoint for each function. The packages use
+the AWS SDK included in the Lambda Python 3.12 runtime.
+
+The frontend ZIP uses a fixed file order, timestamps, permissions, and ZIP
+encoding. The packager validates its layout with the release archive inspector.
+Archive reproducibility requires identical built frontend bytes. The protected
+build and independent verifier supply the per-artifact evidence for release
+admission after packaging.
+
 ## Offline verification
 
 ```bash
