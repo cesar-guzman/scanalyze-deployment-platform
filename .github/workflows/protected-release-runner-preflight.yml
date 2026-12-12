@@ -1,0 +1,40 @@
+name: Protected release build runner preflight
+on:
+  workflow_dispatch:
+jobs:
+  runner-preflight:
+    if: github.repository == 'cesar-guzman/scanalyze-deployment-platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: scanalyze-release-build-pr146
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: Check hosted runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = Linux
+          test "$RUNNER_ARCH" = X64
+      - uses: docker/setup-docker-action@e43656e248c0bd0647d3f5c195d116aacf6fcaf4 # v4.7.0
+        with:
+          version: v28.0.4
+          daemon-config: '{"features":{"containerd-snapshotter":true}}'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.11.14'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Verify tool capabilities
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker version --format '{{.Server.APIVersion}}'
+          test "$(docker version --format '{{.Server.APIVersion}}')" = '1.48'
+          docker info --format '{{json .DriverStatus}}' |
+            jq -e 'any(.[]; . == ["driver-type","io.containerd.snapshotter.v1"])'
+          test "$(python --version)" = 'Python 3.11.14'
+          [[ "$(node --version)" == v22.* ]]
+          df -h "$RUNNER_TEMP"
