@@ -98,6 +98,17 @@ The gate enforces the following structural invariants:
 
 GUG-125 owns live registry copy and destination digest readback.
 
+## Build the ten release candidates
+
+Use a clean protected checkout on `main`, Docker API 1.48 or later with the
+containerd image store, Node 22, and Python 3.11.14 for the two wheelhouses.
+Retrieve the approved policy digest independently of the policy file.
+Run `python -B -m tooling.release_build --help` for the required inputs.
+
+`build-artifacts.json` distinguishes the seven OCI manifest digests from their
+TAR transport digests and lists three ZIP digests. Keep the output private.
+The external evidence and verification steps operate on these exact bytes.
+
 ## Build and tool constraints
 
 - `scripts/microservices/build-push.sh` rejects every base image without `@sha256`, including local validation builds; the release gate additionally requires the runner and every service base image to match the externally approved trust policy.
